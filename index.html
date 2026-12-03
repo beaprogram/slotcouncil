@@ -1,0 +1,101 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>SlotCouncil · Community reservations</title>
+<style>
+:root{font:100% system-ui;color:#2d2a3d;background:#f5f1f7}*{box-sizing:border-box}main{max-width:66rem;margin:auto;padding:2.5rem 1rem}header{background:#25233c;color:white;border-radius:1rem;padding:2rem}header h1{font-size:clamp(2rem,7vw,4rem);margin:.1em 0}p{line-height:1.5}.grid{display:grid;grid-template-columns:1fr 1.25fr;gap:1rem;margin-top:1rem}section{background:white;border:1px solid #d7cfe0;border-radius:.8rem;padding:1.25rem}label{display:block;font-weight:650}input,select,button{font:inherit;border:1px solid #8a7897;border-radius:.4rem;padding:.65rem}input,select{width:100%;margin:.3rem 0 .8rem}button{background:#4e3172;color:white;cursor:pointer}article{padding:.8rem 0;border-bottom:1px solid #e6dff0}article h3{margin:0}article p{margin:.3rem 0}.state{font-weight:700;color:#4e3172;text-transform:capitalize}#status{min-height:1.5em}[hidden]{display:none}:focus-visible{outline:3px solid #ad4b02;outline-offset:3px}@media(max-width:44rem){.grid{grid-template-columns:1fr}}
+</style>
+<main><header><p>Community venues</p><h1>SlotCouncil</h1><p>Reserve a room, join its waitlist, and see which request moves into a freed slot.</p></header>
+<p id="status" role="status">Start a private workspace to try the reservation flow.</p>
+<button id="start">Start demo</button>
+<div class="grid" id="demo" hidden>
+<section><h2>Request a slot</h2>
+<form id="request">
+<label for="guest">Name</label><input id="guest" maxlength="80" required>
+<label for="venue">Venue</label><select id="venue"><option value="library">Library Room</option><option value="studio">Community Studio</option></select>
+<label for="slot-start">Start (UTC)</label><input id="slot-start" type="datetime-local" required>
+<label for="slot-end">End (UTC)</label><input id="slot-end" type="datetime-local" required>
+<button id="reserve">Request reservation</button>
+</form></section>
+<section><h2>Operations desk</h2><p>Older compatible requests are promoted first when a confirmed booking is cancelled.</p>
+<div id="bookings"></div></section></div></main>
+<script>
+const byId = id => document.getElementById(id);
+const venueName = {library:'Library Room',studio:'Community Studio'};
+const status = text => { byId('status').textContent = text; };
+let requestKey, lastPayload;
+function resetTimes() {
+  const day = new Date(Date.now()+86400000).toISOString().slice(0,10);
+  byId('slot-start').value = day+'T17:00';
+  byId('slot-end').value = day+'T18:00';
+}
+async function api(path, body, key) {
+  const options = body === undefined ? undefined : {method:'POST',headers:{
+    'Content-Type':'application/json','X-SlotCouncil':'demo',...(key ? {'Idempotency-Key':key} : {})},
+    body:JSON.stringify(body)};
+  const response = await fetch(path, options);
+  const result = await response.json();
+  if (!response.ok) throw new Error(result.error);
+  return result;
+}
+async function refresh() {
+  const result = await api('/api/bookings');
+  const root = byId('bookings');
+  root.textContent = '';
+  if (!result.bookings.length) root.textContent = 'No requests yet.';
+  for (const row of result.bookings) {
+    const card = document.createElement('article');
+    const name = document.createElement('h3');
+    name.textContent = row.guest;
+    const meta = document.createElement('p');
+    meta.textContent = venueName[row.venue]+' · '+row.starts_at.slice(0,16).replace('T',' ')+' UTC';
+    const state = document.createElement('p');
+    state.className = 'state';
+    state.textContent = row.state;
+    card.append(name, meta, state);
+    if (row.state !== 'cancelled') {
+      const button = document.createElement('button');
+      button.textContent = 'Cancel reservation';
+      button.setAttribute('aria-label','Cancel reservation for '+row.guest);
+      button.addEventListener('click', async () => {
+        button.disabled = true;
+        try {
+          const outcome = await api('/api/bookings/'+row.id+'/cancel', {});
+          await refresh();
+          byId('status').tabIndex=-1;
+          byId('status').focus();
+          status('Reservation cancelled. '+outcome.promoted.length+' promoted from the waitlist.');
+        } catch (error) { status(error.message); button.disabled = false; }
+      });
+      card.append(button);
+    }
+    root.append(card);
+  }
+}
+function show() {
+  byId('demo').hidden = false;
+  byId('start').hidden = true;
+}
+byId('start').addEventListener('click', async () => {
+  byId('start').disabled = true;
+  try { await api('/api/session', {}); await refresh(); show(); status('Your demo workspace is ready.'); byId('guest').focus(); }
+  catch (error) { status(error.message); byId('start').disabled = false; }
+});
+byId('request').addEventListener('submit', async event => {
+  event.preventDefault();
+  const payload = {guest:byId('guest').value, venue:byId('venue').value,
+    start:byId('slot-start').value+':00Z', end:byId('slot-end').value+':00Z'};
+  const encoded = JSON.stringify(payload);
+  if (encoded !== lastPayload) { lastPayload = encoded; requestKey = crypto.randomUUID(); }
+  byId('reserve').disabled = true;
+  try {
+    const result = await api('/api/bookings', payload, requestKey);
+    await refresh();
+    status('Reservation '+result.booking.state+'.');
+    byId('guest').value = '';
+    lastPayload = undefined;
+    byId('guest').focus();
+  } catch (error) { status(error.message); }
+  finally { byId('reserve').disabled = false; }
+});
+resetTimes();
+refresh().then(() => {show(); status('Your demo workspace is ready.');}).catch(() => {});
+</script>

@@ -4,6 +4,7 @@ CREATE TABLE IF NOT EXISTS workspace (
   token_hash text UNIQUE NOT NULL,
   created_at timestamptz NOT NULL DEFAULT now()
 );
+CREATE INDEX IF NOT EXISTS workspace_expiration ON workspace(created_at);
 CREATE TABLE IF NOT EXISTS booking (
   id uuid PRIMARY KEY,
   workspace uuid NOT NULL REFERENCES workspace(id) ON DELETE CASCADE,

@@ -19,3 +19,9 @@ PostgreSQL enforces a GiST exclusion constraint on confirmed room ranges within 
 ## Verification
 
 `npm ci && npm test` runs real HTTP requests against a PostgreSQL database, including four concurrent submissions, a replay, reuse of a key with changed data, overlap isolation, consecutive time slots and promotion.
+
+## Hosted deployment
+
+The Render blueprint provisions a free Docker web service and uses an existing PostgreSQL database. Supply `DATABASE_URL` in Render's secret settings for a dedicated database that supports `btree_gist`. The app verifies the database's TLS certificate. Render provides the HTTPS origin in `RENDER_EXTERNAL_URL` and routes health checks to `/health`.
+
+On the deployed site, start a workspace, submit overlapping requests for fictional names, then cancel the confirmed request to promote the next one. Hosted sessions use a Secure, HttpOnly cookie and reject mutations from a different origin. The app caps active workspaces at 200 and removes expired workspaces when a new one starts. Keep deployment credentials in the hosting dashboard.

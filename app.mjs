@@ -5,8 +5,16 @@ import { fileURLToPath } from 'node:url'
 import pg from 'pg'
 
 const { Pool } = pg
+const appOrigin = process.env.PUBLIC_ORIGIN || process.env.RENDER_EXTERNAL_URL
+if (appOrigin && !process.env.DATABASE_URL) throw new Error('Hosted mode requires DATABASE_URL')
+const database = new URL(process.env.DATABASE_URL || 'postgresql://slot:local-demo@127.0.0.1:7544/slot')
+if (appOrigin) {
+  for (const param of ['sslmode','sslcert','sslkey','sslrootcert','uselibpqcompat']) database.searchParams.delete(param)
+}
 const pool = new Pool({
-  connectionString: process.env.DATABASE_URL || 'postgresql://slot:local-demo@127.0.0.1:7544/slot',
+  connectionString: database.href,
+  ssl: appOrigin ? { rejectUnauthorized: true } : undefined,
+  connectionTimeoutMillis: 6000,
   max: 8,
 })
 const venues = new Map([['library', 'Library Room'], ['studio', 'Community Studio']])
@@ -103,11 +111,19 @@ async function cancel(workspace, booking) {
   })
 }
 
-const page = await readFile(new URL('./index.html', import.meta.url))
+const page = await readFile(new URL('./index.html', import.meta.url), 'utf8')
+const script = page.match(/<script>([\s\S]+?)<\/script>/)[1]
+const style = page.match(/<style>([\s\S]+?)<\/style>/)[1]
+const fingerprint = value => createHash('sha256').update(value).digest('base64')
+const security = {
+  'X-Content-Type-Options': 'nosniff',
+  'Referrer-Policy': 'no-referrer',
+  'Content-Security-Policy': `default-src 'self'; script-src 'sha256-${fingerprint(script)}'; style-src 'sha256-${fingerprint(style)}'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'`,
+}
 const schema = await readFile(new URL('./schema.sql', import.meta.url), 'utf8')
 
 function reply(res, code, object) {
-  res.writeHead(code, {'Content-Type':'application/json','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'})
+  res.writeHead(code, {'Content-Type':'application/json','Cache-Control':'no-store',...security})
   res.end(JSON.stringify(object))
 }
 
@@ -127,13 +143,25 @@ async function readJson(req) {
   } catch { throw new RequestError(400, 'Invalid JSON object.') }
 }
 
-export async function createApp() {
+async function createWorkspace(token) {
+  await transaction(async client => {
+    await client.query('SELECT pg_advisory_xact_lock(803612)')
+    await client.query("DELETE FROM workspace WHERE created_at <= now() - interval '4 hours'")
+    const { rows: [capacity] } = await client.query('SELECT count(*)::integer AS active FROM workspace')
+    if (capacity.active >= 200) throw new RequestError(429, 'The public demo is full. Try again later.')
+    await client.query('INSERT INTO workspace(id,token_hash) VALUES($1,$2)', [randomUUID(), sha(token)])
+  })
+}
+
+export async function createApp({publicOrigin = appOrigin ?? null} = {}) {
+  if (publicOrigin && new URL(publicOrigin).protocol !== 'https:') throw new Error('Public origin must use HTTPS')
+  const origin = publicOrigin ? new URL(publicOrigin).origin : null
   await pool.query(schema)
   return createServer(async (req, res) => {
     const { pathname } = new URL(req.url, 'http://localhost')
     try {
       if (pathname === '/' && req.method === 'GET') {
-        res.writeHead(200, {'Content-Type':'text/html; charset=utf-8','X-Content-Type-Options':'nosniff'})
+        res.writeHead(200, {'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store',...security})
         res.end(page)
         return
       }
@@ -141,13 +169,15 @@ export async function createApp() {
         await pool.query('SELECT 1')
         return reply(res, 200, {status:'ok'})
       }
-      if (req.method !== 'GET' && req.headers['x-slotcouncil'] !== 'demo') {
+      if (req.method !== 'GET' && (req.headers['x-slotcouncil'] !== 'demo' ||
+          (origin && req.headers.origin !== origin))) {
         throw new RequestError(403, 'Open the demo from the same site.')
       }
       if (pathname === '/api/session' && req.method === 'POST') {
         const token = randomBytes(32).toString('hex')
-        await pool.query('INSERT INTO workspace(id,token_hash) VALUES($1,$2)', [randomUUID(), sha(token)])
-        res.setHeader('Set-Cookie', `slotcouncil=${token}; Path=/; HttpOnly; SameSite=Strict; Max-Age=14400`)
+        await createWorkspace(token)
+        const secure = origin ? '; Secure' : ''
+        res.setHeader('Set-Cookie', `slotcouncil=${token}; Path=/; HttpOnly; SameSite=Strict; Max-Age=14400${secure}`)
         return reply(res, 201, {venues:[...venues]})
       }
       const token = /(?:^|;\s*)slotcouncil=([0-9a-f]{64})(?:;|$)/.exec(req.headers.cookie || '')?.[1]

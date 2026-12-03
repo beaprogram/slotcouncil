@@ -47,6 +47,17 @@ test('parallel overlapping reservations, idempotency, promotion, adjacency, and 
     assert.deepEqual(cancel.promoted, [firstWaiting.id])
     const nextSlot = await (await client('/api/bookings', {...request('Robin'),start:'2030-01-21T12:00:00Z',end:'2030-01-21T13:00:00Z'})).json()
     assert.equal(nextSlot.booking.state,'confirmed')
+    const publicServer = await createApp({publicOrigin:'https://slot.example'})
+    publicServer.listen(0, '127.0.0.1')
+    await once(publicServer, 'listening')
+    try {
+      const publicUrl = 'http://127.0.0.1:' + publicServer.address().port + '/api/session'
+      const rejected = await fetch(publicUrl, {method:'POST',headers:{...headers, origin:'https://other.example'}})
+      assert.equal(rejected.status,403)
+      const allowed = await fetch(publicUrl, {method:'POST',headers:{...headers, origin:'https://slot.example'}})
+      assert.equal(allowed.status,201)
+      assert.match(allowed.headers.get('set-cookie'),/HttpOnly; SameSite=Strict; Max-Age=14400; Secure/)
+    } finally { await new Promise(resolve => publicServer.close(resolve)) }
   } finally {
     await new Promise(resolve => server.close(resolve))
     await closePool()

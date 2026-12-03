@@ -1,5 +1,7 @@
 # SlotCouncil
 
+[Open the live reservation desk](https://slotcouncil.onrender.com/). The free web service can take about a minute to wake after inactivity.
+
 ![Verified browser walkthrough](docs/walkthrough.png)
 
 A community venue reservation desk with an isolated demo workspace for each visitor. It confirms compatible requests, puts conflicting requests on a waitlist and promotes the oldest compatible request when a reservation is cancelled.

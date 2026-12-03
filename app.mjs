@@ -11,9 +11,13 @@ const database = new URL(process.env.DATABASE_URL || 'postgresql://slot:local-de
 if (appOrigin) {
   for (const param of ['sslmode','sslcert','sslkey','sslrootcert','uselibpqcompat']) database.searchParams.delete(param)
 }
+const databaseTls = appOrigin ? { rejectUnauthorized: true } : undefined
+if (databaseTls && database.hostname.endsWith('.pooler.supabase.com')) {
+  databaseTls.ca = await readFile(new URL('./supabase-root-2021-ca.crt', import.meta.url), 'utf8')
+}
 const pool = new Pool({
   connectionString: database.href,
-  ssl: appOrigin ? { rejectUnauthorized: true } : undefined,
+  ssl: databaseTls,
   connectionTimeoutMillis: 6000,
   max: 8,
 })
